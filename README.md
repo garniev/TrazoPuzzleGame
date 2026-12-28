@@ -4,17 +4,21 @@ A minimalist, dependency-free path puzzle. [index.html](index.html) contains the
 
 ## How to Play
 
-Press the number 1 and, without releasing the mouse button or lifting your finger, move through adjacent cells to connect all the numbers in order. Diagonal moves, leaving the board, and revisiting a cell are not allowed. You do not need to fill every cell. Releasing before you finish interrupts the attempt; start again at 1.
+Start at 1 and connect the numbers in order. Move horizontally or vertically, never through walls or previously visited cells. You do not need to fill the board. In Logic mode, lift to pause and resume from the tip. Use Undo to take back a cell, including a numbered one. With keyboard focus on the board, use the arrows to play and Backspace to undo. In Continuous mode, keep the pointer pressed or hold Space while using the arrows; releasing interrupts the attempt.
 
-The controls let you retry, view the path for 1.6 seconds once per board, and switch between light and dark modes. When you finish, you can continue or review your path. Keyboard controls: focus the board with Tab, hold Space, and move along the path with the arrow keys; releasing Space interrupts the attempt.
+The lightbulb suggests a next step from your current path. A bounded search distinguishes a proven dead end from an inconclusive search. Rules & assistance can also reveal the reference route. Either kind of help marks that run as assisted.
 
-Your level, theme, and results are saved locally in this browser. If storage is blocked, the game still works but progress is not saved. Time is tracked from your first attempt at a level, including pauses and retries. Hints do not block progress.
+Campaign progress, mode, theme and records are saved locally when storage is available. Logic compares cell counts, Continuous compares time from the first valid start including retries. Records are separate per board, mode and assistance. Replay to improve a result without advancing twice. The daily board uses the UTC date and generator version, supports sharing the result, and never advances the campaign.
 
 ## Generation and Difficulty
 
+Choose **Capítulos** for nine replayable boards grouped around entrances, shortcuts and walls. Each finale awards A and B separately: win through one marked cell without touching the other, then replay for the other mark. Chapters do not advance the campaign. After any win, the master target is the length of a verified winning route, not a claim of optimality. Reach it or beat it to keep the mastery badge.
+
+**Por pasos** is the pause-and-undo mode. **De un trazo** is the continuous time trial: replay a board to compare checkpoint splits with your best finish in the same assistance category. No ghost route is shown. After abandoning a trace, the optional blockage review compares the last provably solvable prefix with the first provably unsolvable one. If the bounded search cannot prove the transition, it does not blame a move.
+
 The generator builds a path that visits every cell exactly once, then shuffles it using reversals that preserve continuity. It selects a segment and places the numbers in order along it: this segment is a guaranteed solution. Other valid solutions may exist.
 
-The first levels use 3 x 3 boards; the starting level contains three numbers. The board, path length, and number of numbers increase progressively. The size is capped at 10 x 10 to keep it legible on mobile. Beyond this maximum difficulty, new procedural levels continue to appear, with no predefined final level. The generator does not guarantee that a board layout will never repeat. Seeds make it possible to reproduce and verify each board.
+Five handcrafted lessons introduce order, reserving an entrance and finding a shortcut. Procedural boards alternate foresight, shortcuts, breathers and wall chapters, up to 9 x 9. Sparse clues leave room for decisions; a bounded search compares candidates using branching, dead ends, adjacent clues and discovered shortcuts. Difficulty is an estimate, not a proof of optimality or uniqueness. Seeds reproduce boards within a generator version.
 
 ## MVC Structure
 

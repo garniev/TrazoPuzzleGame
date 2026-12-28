@@ -6,8 +6,8 @@ class GameView {
     this.context = this.canvas.getContext('2d');
     const elementIds = [
       'level', 'difficulty', 'size', 'connected', 'total', 'time', 'status',
-      'progress', 'completed', 'best', 'win', 'win-level',
-      'win-summary', 'theme', 'retry', 'hint', 'next', 'review'
+      'progress', 'completed', 'best', 'win', 'win-level', 'stage', 'objective', 'split', 'diagnose', 'win-goal',
+      'win-summary', 'theme', 'retry', 'hint', 'next', 'review', 'series', 'chapter', 'metric', 'rules', 'undo', 'reveal', 'replay', 'share', 'share-result'
     ];
 
     this.elements = Object.fromEntries(
@@ -24,18 +24,22 @@ class GameView {
     this.width = size;
   }
 
-  cellAt(clientX, clientY, size) {
-    const rect = this.canvas.getBoundingClientRect();
+  cellAt(clientX, clientY, size, rect = this.canvas.getBoundingClientRect()) {
     const column = Math.floor((clientX - rect.left) / rect.width * size);
     const row = Math.floor((clientY - rect.top) / rect.height * size);
 
     return column < 0 || row < 0 || column >= size || row >= size ? -1 : row * size + column;
   }
 
-  render(model, hint = false, hintUsed = false) {
+  render(model, hint = null) {
     const context = this.context;
-    const styles = getComputedStyle(document.documentElement);
-    const color = name => styles.getPropertyValue('--' + name).trim();
+    const theme = document.documentElement.dataset.theme;
+    if (this.theme !== theme) {
+      const styles = getComputedStyle(document.documentElement);
+      this.palette = Object.fromEntries(['soft','line','accent','error','paper','bg','ink'].map(name => [name, styles.getPropertyValue('--' + name).trim()]));
+      this.theme = theme;
+    }
+    const color = name => this.palette[name];
     const cellSize = this.width / model.size;
     const center = cell => [
       (cell % model.size + .5) * cellSize,
@@ -44,7 +48,8 @@ class GameView {
 
     context.clearRect(0, 0, this.width, this.width);
     context.fillStyle = color('soft');
-    for (const cell of model.path) {
+    const displayedPath = hint?.review || model.path;
+    for (const cell of displayedPath) {
       context.fillRect(
         cell % model.size * cellSize + 1,
         Math.floor(cell / model.size) * cellSize + 1,
@@ -99,14 +104,36 @@ class GameView {
       context.globalAlpha = 1;
     };
 
-    if (hint) {
-      drawRoute(model.solution, color('accent'), .25);
+    for (const edge of model.walls || []) {
+      const [first, second] = edge.split(':').map(Number);
+      const [horizontal, vertical] = center(first);
+      const side = second === first + 1;
+      context.strokeStyle = color('ink'); context.lineWidth = Math.max(3, cellSize * .07);
+      context.beginPath();
+      context.moveTo(horizontal + (side ? .5 : -.46) * cellSize, vertical + (side ? -.46 : .5) * cellSize);
+      context.lineTo(horizontal + (side ? .5 : .46) * cellSize, vertical + (side ? .46 : .5) * cellSize);
+      context.stroke();
     }
-    drawRoute(model.path, color(model.error ? 'error' : 'accent'), model.active || model.won ? 1 : .55);
+    if (hint?.route) drawRoute(hint.route, color('accent'), .35);
+    drawRoute(displayedPath, color('accent'), 1);
+    const marker = hint?.cell ?? model.errorCell;
+    if (Number.isInteger(marker) && marker >= 0) {
+      const [horizontal, vertical] = center(marker);
+      context.strokeStyle = color(hint && !hint.review ? 'accent' : 'error'); context.lineWidth = 3;
+      context.setLineDash(hint ? [4, 3] : []);
+      context.strokeRect(horizontal - cellSize * .4, vertical - cellSize * .4, cellSize * .8, cellSize * .8);
+      context.setLineDash([]);
+    }
 
+    for (const [index, cell] of (model.duel || []).entries()) {
+      const [horizontal, vertical] = center(cell);
+      context.font = 'bold ' + Math.floor(cellSize * .24) + 'px sans-serif';
+      context.textAlign = 'center'; context.textBaseline = 'middle'; context.fillStyle = color('ink');
+      context.fillText(index ? 'B' : 'A', horizontal + cellSize * .25, vertical - cellSize * .22);
+    }
     for (const [cell, number] of model.clues) {
       const [horizontal, vertical] = center(cell);
-      const reached = model.visited.has(cell);
+      const reached = hint?.review ? displayedPath.includes(cell) : model.visited.has(cell);
       const radius = Math.max(10, cellSize * .205);
       context.beginPath();
       context.arc(horizontal, vertical, radius, 0, Math.PI * 2);
@@ -125,43 +152,38 @@ class GameView {
     }
 
     const elements = this.elements;
-    elements.level.textContent = 'Level ' + model.level;
-    elements.difficulty.textContent = model.size <= 3
-      ? 'Beginner'
-      : model.size <= 5
-        ? 'In progress'
-        : model.size <= 7
-          ? 'Challenge'
-          : 'Expert';
-    elements.size.textContent = model.size + ' \u00d7 ' + model.size;
+    const location = cell => 'row ' + (Math.floor(cell / model.size) + 1) + ', column ' + (cell % model.size + 1);
+    if (this.board !== model) {
+      elements.difficulty.textContent = model.difficulty;
+      elements.size.textContent = model.size + ' \u00d7 ' + model.size;
+      const clues = [...model.clues].map(([cell, number]) => number + ': ' + location(cell));
+      const walls = [...model.walls].map(edge => 'Wall between ' + edge.split(':').map(cell => location(Number(cell))).join(' and '));
+      const marks = (model.duel || []).map((cell, index) => (index ? 'B: ' : 'A: ') + location(cell));
+      this.canvas.setAttribute('aria-label', ['Board ' + model.size + ' by ' + model.size, ...clues, ...walls, ...marks].join('. '));
+      this.board = model;
+    }
+    if (model.mode === 'logic') elements.time.textContent = model.path.length;
     elements.connected.textContent = model.next - 1;
     elements.total.textContent = '/ ' + model.count;
-    elements.status.textContent = model.won ? 'Path complete' : model.error || 'Next: ' + model.next;
+    const tip = model.path.at(-1);
+    const status = model.won ? 'Path complete' : [hint?.message || model.error, hint?.cell != null ? location(hint.cell) : '', tip != null ? 'Tip: ' + location(tip) : '', 'Next: ' + model.next].filter(Boolean).join('. ');
+    if (elements.status.textContent !== status) elements.status.textContent = status;
     elements.status.dataset.error = String(Boolean(model.error));
     elements.progress.style.width = (model.next - 1) / model.count * 100 + '%';
 
     elements.progress.parentElement.setAttribute('aria-valuemax', model.count);
     elements.progress.parentElement.setAttribute('aria-valuenow', model.next - 1);
 
-    const clueDescriptions = [...model.clues].map(([cell, number]) => {
-      const row = Math.floor(cell / model.size) + 1;
-      const column = cell % model.size + 1;
-
-      return 'Number ' + number + ': row ' + row + ', column ' + column;
-    });
-
-    this.canvas.setAttribute(
-      'aria-label',
-      'Board ' + model.size + ' by ' + model.size + '. ' + clueDescriptions.join('. ')
-    );
-    elements.hint.innerHTML = model.won
-      ? '&#8594;'
-      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.5 4.5"></path></svg>';
-    elements.hint.disabled = !model.won && hintUsed;
-    elements.hint.dataset.tip = model.won ? 'Next level' : hintUsed ? 'Path hint used' : 'View path';
-    elements.hint.setAttribute('aria-label', model.won
-      ? 'Next level'
-      : hintUsed ? 'Path hint already used' : 'Briefly show path');
+    if (this.won !== model.won) {
+      this.hintIcon ??= elements.hint.innerHTML;
+      elements.hint.innerHTML = model.won ? '&#8594;' : this.hintIcon;
+      elements.hint.dataset.tip = model.won ? 'Continue' : 'Hint';
+      elements.hint.setAttribute('aria-label', elements.hint.dataset.tip);
+      this.won = model.won;
+    }
+    elements.undo.hidden = model.mode !== 'logic';
+    elements.undo.disabled = !model.path.length || model.won;
+    elements.reveal.disabled = model.won;
     elements.retry.disabled = model.won;
   }
 

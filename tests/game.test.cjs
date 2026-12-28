@@ -12,7 +12,34 @@ const stylesheet = fs.readFileSync(path.join(root, stylesheetPath), 'utf8');
 const context = vm.createContext({});
 scripts.forEach((source, index) => vm.runInContext(source, context, { filename:scriptPaths[index] }));
 const { LevelGenerator, GameModel } = context.Trazo;
-const GameController = vm.runInContext('GameController', context);
+const Grid = vm.runInContext('Grid', context);
+
+test('every chapter finale has two exclusive winning routes and every mastery target has a witness', () => {
+  for (let level = 1; level <= LevelGenerator.chapterCount; level++) {
+    const board = LevelGenerator.chapter(level);
+    assert.equal(Boolean(board.duel), level % 3 === 0);
+    const model = new GameModel(board);
+    const routes = [board.solution, board.alternate, Grid.solve(board, [], 1200).route].filter(Boolean);
+    for (const route of routes) {
+      model.reset(); assert.ok(model.begin(route[0]));
+      for (const cell of route.slice(1)) assert.ok(model.visit(cell));
+      assert.ok(model.won);
+      if (board.duel && route === board.solution) assert.equal(model.duelResult(), 1);
+      if (route === board.alternate) assert.equal(model.duelResult(), 2);
+    }
+    assert.ok(routes.some(route => route.length === model.masterTarget()));
+  }
+});
+
+test('blockage review locates the first provably losing step, not the last move', () => {
+  const model = new GameModel(LevelGenerator.chapter(1));
+  const path = [1,4,3,6,7];
+  const prefix = model.blockage(path);
+  assert.deepEqual([...prefix], [1,4,3]);
+  assert.ok(Grid.solve(model, prefix.slice(0, -1)).route);
+  assert.equal(model.blockage(model.solution), null);
+  assert.deepEqual([...model.path], []);
+});
 
 test('HTML loads local CSS and ordered scripts without inline code or control characters', () => {
   assert.equal(scriptPaths.length, 6);
@@ -70,46 +97,43 @@ test('releasing interrupts a run; a fresh press resets it; winning is terminal',
   assert.ok(model.won); model.release(); assert.ok(model.won);
   assert.equal(model.begin(0), false);
 });
-test('path hint is available once per board and resets on the next board', () => {
-  context.clearTimeout = () => {};
-  context.setTimeout = () => 1;
-  const controller = Object.create(GameController.prototype);
-  const renders = [];
-  controller.pointer = null;
-  controller.previous = null;
-  controller.hint = false;
-  controller.hintUsed = false;
-  controller.hintTimeout = null;
-  controller.started = null;
-  controller.elapsed = 0;
-  controller.progress = { seed: 1, level: 1 };
-  controller.model = { won: false, release() {} };
-  controller.view = {
-    canvas: { hasPointerCapture: () => false, focus() {} },
-    time() {},
-    resize() {},
-    render(model, hint, hintUsed) { renders.push({ model, hint, hintUsed }); }
-  };
-
-  controller.showHint();
-  assert.equal(controller.hintUsed, true);
-  assert.equal(controller.hint, true);
-  assert.equal(renders.length, 1);
-  assert.equal(renders[0].hintUsed, true);
-  controller.showHint();
-  assert.equal(renders.length, 1);
-
-  controller.load();
-  assert.equal(controller.hintUsed, false);
-  assert.equal(controller.hint, false);
-  assert.equal(renders.at(-1).hintUsed, false);
+test('logic can undo a clue, pause, and resume only at the tip', () => {
+  const model = new GameModel(new LevelGenerator(1).generate(1), 'logic');
+  model.begin(0); model.visit(1); model.visit(2); model.release();
+  assert.equal(model.begin(0), false); assert.deepEqual([...model.path], [0,1,2]);
+  assert.ok(model.undo()); assert.equal(model.next, 2);
+  assert.ok(model.begin(1)); assert.ok(model.visit(2)); assert.ok(model.visit(5)); assert.ok(model.won);
 });
-test('size and clue counts grow; seeded generation is reproducible', () => {
-  let previousSize = 0; let previousCount = 0;
-  for (let level = 1; level <= 400; level++) {
-    const puzzle = new LevelGenerator(71).generate(level);
-    assert.ok(puzzle.size >= previousSize); assert.ok(puzzle.count >= previousCount);
-    previousSize = puzzle.size; previousCount = puzzle.count;
+test('hints respect alternative routes and proven dead ends', () => {
+  const model = new GameModel(new LevelGenerator(12).generate(4), 'logic');
+  model.begin(0); model.visit(1);
+  while (!model.won) assert.ok(model.visit(model.suggest().cell));
+  assert.ok(model.path.length < model.solution.length);
+  const trap = new GameModel(new LevelGenerator(1).generate(3), 'logic');
+  trap.begin(1); trap.visit(4); trap.visit(3); trap.visit(6);
+  assert.equal(Grid.solve(trap, trap.path, 0).exhausted, true);
+  assert.match(trap.suggest().message, /No way through/);
+});
+test('walls block both directions and late boards leave space for decisions', () => {
+  const board = new LevelGenerator(33).generate(13);
+  const [first, second] = [...board.walls][0].split(':').map(Number);
+  assert.ok(!Grid.steps(board, second).includes(first));
+  const model = new GameModel({ ...board, clues: new Map([[first,1],[second,2]]), count: 2 });
+  model.begin(first); assert.equal(model.visit(second), false); assert.match(model.error, /Wall/);
+  for (const level of [13,50,148,1000,3000,3001,10000]) for (let seed = 1; seed <= 30; seed++) {
+    const puzzle = new LevelGenerator(seed).generate(level);
+    assert.ok(puzzle.count <= puzzle.solution.length / 2);
+    if (puzzle.difficulty === 'Expert') {
+      const cells = [...puzzle.clues.keys()];
+      assert.ok(cells.slice(1).filter((cell,index) => Grid.distance(cells[index], cell, puzzle.size) === 1).length * 2 < puzzle.count - 1);
+      const route = Grid.solve(puzzle, [], 320).route;
+      if (route) assert.ok(route.length > puzzle.solution.length * .55);
+    }
   }
+});
+test('seeded generation and UTC daily identity are reproducible', () => {
   assert.deepEqual(new LevelGenerator(12).generate(50), new LevelGenerator(12).generate(50));
+  const daily = LevelGenerator.daily(new Date('2026-12-27T23:59:00-03:00'));
+  assert.deepEqual(daily, LevelGenerator.daily(new Date('2026-12-28T02:59:00Z')));
+  assert.notEqual(daily.id, LevelGenerator.daily(new Date('2026-12-29T00:00:00Z')).id);
 });
